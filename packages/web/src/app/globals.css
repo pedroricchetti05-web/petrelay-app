@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
+}
+
+/* Estilo do popup do mapa de lojas próximas (NearbyStoresMap) — o Leaflet injeta esse DOM
+   fora da árvore do React, então não dá pra estilizar via classes Tailwind no componente. */
+.petrelay-popup .leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  padding: 2px;
+}
+.petrelay-popup .leaflet-popup-content {
+  margin: 10px 12px;
+}
+.petrelay-popup .leaflet-popup-tip {
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+}
+
+/* Pulso suave no marcador de localização do usuário — reforça a sensação de "boas-vindas"
+   sem exigir nenhuma imagem/animação extra. */
+@keyframes petrelay-user-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(37, 99, 235, 0);
+  }
+}
+.petrelay-user-marker {
+  border-radius: 50%;
+  animation: petrelay-user-pulse 1.8s ease-out infinite;
+}

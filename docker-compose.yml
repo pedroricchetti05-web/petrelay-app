@@ -1,0 +1,89 @@
+name: petrelay
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-petrelay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-petrelay}
+      POSTGRES_DB: ${POSTGRES_DB:-petrelay}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - petrelay_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-petrelay}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - petrelay_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./packages/api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-petrelay}:${POSTGRES_PASSWORD:-petrelay}@postgres:5432/${POSTGRES_DB:-petrelay}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-troque-este-valor-em-producao-access}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-troque-este-valor-em-producao-refresh}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      PORT: 3001
+      NODE_ENV: production
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_PATH: ./uploads
+      # Painel administrativo — sem default de senha aqui de propósito: o hash bcrypt tem
+      # "$" no valor, e o parser de interpolação do compose escaneia defaults inline
+      # ("${VAR:-default}") em busca de "$", então um hash como default quebraria o parse.
+      # O valor de verdade vem do .env da raiz (ver .env.example).
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-PedroADM}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-troque-este-valor-em-producao-admin}
+      ADMIN_JWT_EXPIRES_IN: ${ADMIN_JWT_EXPIRES_IN:-12h}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.6-27b}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-PetRelay <onboarding@resend.dev>}
+    ports:
+      - '${API_PORT:-3001}:3001'
+    volumes:
+      - petrelay_uploads:/app/uploads
+
+  web:
+    build:
+      context: ./packages/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001/api/v1}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-http://localhost:3001}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '${WEB_PORT:-3000}:3000'
+
+volumes:
+  petrelay_postgres_data:
+  petrelay_redis_data:
+  petrelay_uploads:

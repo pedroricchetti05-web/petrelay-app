@@ -1,0 +1,19 @@
+{
+  "name": "petrelay-app",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/api",
+    "packages/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run start:dev --workspace=@petrelay/api",
+    "dev:web": "npm run dev --workspace=@petrelay/web",
+    "build:api": "npm run build --workspace=@petrelay/api",
+    "build:web": "npm run build --workspace=@petrelay/web",
+    "prisma:generate": "npm run prisma:generate --workspace=@petrelay/api",
+    "prisma:migrate": "npm run prisma:migrate --workspace=@petrelay/api",
+    "prisma:seed": "npm run prisma:seed --workspace=@petrelay/api",
+    "prisma:studio": "npm run prisma:studio --workspace=@petrelay/api"
+  }
+}

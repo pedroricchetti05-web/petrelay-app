@@ -1,0 +1,372 @@
+// PetRelay — schema do banco (Etapa 4)
+// Convenções: tabelas no plural (via @@map), ids cuid, timestamps em todas as entidades de negócio.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ================= ENUMS =================
+
+enum UserRole {
+  OWNER // dono da loja, criou o cadastro
+  STAFF // funcionário convidado (plano Profissional+)
+  ADMIN // administrador da plataforma (painel admin)
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum StoreDocumentType {
+  OWNER_ID // RG/CNH do proprietário
+  SOCIAL_CONTRACT // contrato social
+  CONTROLLED_PRODUCTS_AUTH // autorização p/ produtos controlados (quando não há vet responsável)
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProductCondition {
+  NEW
+  SEMI_NEW
+  USED
+}
+
+enum ProductStatus {
+  AVAILABLE
+  RESERVED
+  INACTIVE
+}
+
+enum OrderType {
+  LOAN
+  TRADE
+  SALE
+}
+
+enum OrderStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum NotificationType {
+  NEW_ORDER
+  ORDER_ACCEPTED
+  ORDER_REJECTED
+  NEW_MESSAGE
+  PRODUCT_AVAILABLE
+  RETURN_REMINDER
+}
+
+// ================= AUTH / CONTA =================
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  phone        String?
+  role         UserRole @default(OWNER)
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  refreshTokens RefreshToken[]
+  messages      Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([storeId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  revoked   Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ================= LOJA =================
+
+model Store {
+  id     String @id @default(cuid())
+  cnpj   String @unique
+  name   String // razão social
+  tradeName String // nome fantasia
+  email  String @unique
+  phone  String?
+
+  addressLine String
+  city        String
+  state       String
+  zipCode     String
+  lat         Float?
+  lng         Float?
+
+  verificationStatus VerificationStatus @default(PENDING)
+  verificationNote   String? // nota do admin ao aprovar/rejeitar (painel administrativo)
+
+  // Foto da fachada do estabelecimento — obrigatória no cadastro (validada na camada de
+  // serviço/DTO, não aqui: fica nullable no banco pra não quebrar lojas antigas de antes
+  // dessa regra existir). Dois usos: (1) a IA de verificação usa pra checar se a loja é um
+  // estabelecimento real e condizente com o nome/endereço informado; (2) fica visível no
+  // perfil público da loja e no pedido de empréstimo, pra quem for retirar mercadoria
+  // identificar o local mais fácil. Por ser pública, fica em campo próprio — nunca junto
+  // dos StoreDocument (RG, contrato social), que são privados e só o admin vê.
+  facadePhotoUrl String?
+
+  // Assinatura: plano único de R$ 59,90/mês pra toda loja verificada — sem cobrança automatizada
+  // no MVP (decisão do produto), então não há campo de tier aqui. O "diferencial" entre lojas
+  // não é o valor pago, e sim o score de reputação (calculado a partir de negociações concluídas
+  // e avaliações — ver AdminService.computeScore), que dá prioridade de destaque/atendimento.
+
+  // veterinário responsável (opcional — libera trocas de produtos controlados)
+  vetName String?
+  vetCrmv String?
+
+  users         User[]
+  documents     StoreDocument[]
+  products      Product[]
+  favorites     Favorite[]
+  notifications Notification[]
+
+  ordersAsRequester Order[] @relation("OrderRequesterStore")
+  ordersAsOwner     Order[] @relation("OrderOwnerStore")
+
+  reviewsReceived Review[] @relation("ReviewTargetStore")
+  reviewsGiven    Review[] @relation("ReviewAuthorStore")
+
+  conversationsA Conversation[] @relation("ConversationStoreA")
+  conversationsB Conversation[] @relation("ConversationStoreB")
+  messagesSent   Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([city])
+  @@map("stores")
+}
+
+model StoreDocument {
+  id        String            @id @default(cuid())
+  storeId   String
+  store     Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  type      StoreDocumentType
+  fileUrl   String
+  status    DocumentStatus    @default(PENDING)
+  createdAt DateTime          @default(now())
+
+  @@index([storeId])
+  @@map("store_documents")
+}
+
+// ================= CATÁLOGO =================
+
+model Category {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  icon     String // nome do ícone (reaproveita os ids do protótipo, ex: "i-pill")
+  products Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id          String  @id @default(cuid())
+  storeId     String
+  store       Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  categoryId  String
+  category    Category @relation(fields: [categoryId], references: [id])
+
+  name        String
+  description String
+  brand       String?
+  model       String?
+  quantity    Int      @default(1)
+  condition   ProductCondition @default(USED)
+  city        String
+
+  costValue      Decimal   @db.Decimal(10, 2) // valor pago pela loja — referência, nunca é caução
+  expirationDate DateTime? // validade, quando aplicável (ração, medicamentos)
+
+  salePrice   Decimal? @db.Decimal(10, 2)
+  acceptsSale Boolean  @default(false)
+
+  acceptsLoan Boolean @default(false)
+  maxLoanDays Int?    @default(30) // sempre <= 30, validado na camada de serviço
+
+  acceptsTrade Boolean @default(false)
+
+  status ProductStatus @default(AVAILABLE)
+
+  photos    ProductPhoto[]
+  favorites Favorite[]
+  orders    Order[]        @relation("OrderProduct")
+  offeredIn Order[]        @relation("OrderOfferedProduct")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([categoryId])
+  @@index([city])
+  @@index([status])
+  @@map("products")
+}
+
+model ProductPhoto {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  position  Int     @default(0)
+
+  @@index([productId])
+  @@map("product_photos")
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([storeId, productId])
+  @@map("favorites")
+}
+
+// ================= NEGOCIAÇÕES =================
+
+model Order {
+  id   String    @id @default(cuid())
+  type OrderType
+
+  productId String
+  product   Product @relation("OrderProduct", fields: [productId], references: [id])
+
+  requesterStoreId String
+  requesterStore   Store  @relation("OrderRequesterStore", fields: [requesterStoreId], references: [id])
+
+  ownerStoreId String
+  ownerStore   Store  @relation("OrderOwnerStore", fields: [ownerStoreId], references: [id])
+
+  status OrderStatus @default(PENDING)
+
+  // campos específicos de EMPRÉSTIMO
+  pickupDate     DateTime?
+  loanDays       Int?      // <= 30, validado na service
+  returnDueDate  DateTime? // calculado: pickupDate + loanDays
+  returnedAt     DateTime?
+  referenceValue Decimal?  @db.Decimal(10, 2) // snapshot de product.costValue — não é caução, só referência
+
+  // campos específicos de VENDA
+  agreedPrice Decimal? @db.Decimal(10, 2)
+
+  // campos específicos de TROCA
+  offeredProductId String?
+  offeredProduct   Product? @relation("OrderOfferedProduct", fields: [offeredProductId], references: [id])
+
+  conversation Conversation?
+  review       Review?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([requesterStoreId, type, status])
+  @@index([ownerStoreId, type, status])
+  @@map("orders")
+}
+
+// ================= CHAT =================
+
+model Conversation {
+  id         String  @id @default(cuid())
+  storeAId   String
+  storeA     Store   @relation("ConversationStoreA", fields: [storeAId], references: [id])
+  storeBId   String
+  storeB     Store   @relation("ConversationStoreB", fields: [storeBId], references: [id])
+  orderId    String? @unique
+  order      Order?  @relation(fields: [orderId], references: [id])
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeAId, storeBId, orderId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderStoreId  String
+  senderStore    Store        @relation(fields: [senderStoreId], references: [id])
+  senderUserId   String
+  senderUser     User         @relation(fields: [senderUserId], references: [id])
+  content        String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// ================= REPUTAÇÃO =================
+
+model Review {
+  id             String @id @default(cuid())
+  orderId        String @unique
+  order          Order  @relation(fields: [orderId], references: [id])
+  targetStoreId  String
+  targetStore    Store  @relation("ReviewTargetStore", fields: [targetStoreId], references: [id])
+  authorStoreId  String
+  authorStore    Store  @relation("ReviewAuthorStore", fields: [authorStoreId], references: [id])
+  rating         Int // 1-5, validado na service
+  comment        String?
+  createdAt      DateTime @default(now())
+
+  @@index([targetStoreId])
+  @@map("reviews")
+}
+
+// ================= NOTIFICAÇÕES =================
+
+model Notification {
+  id      String           @id @default(cuid())
+  storeId String
+  store   Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  type    NotificationType
+  title   String
+  body    String
+  isRead  Boolean          @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@index([storeId, isRead])
+  @@map("notifications")
+}

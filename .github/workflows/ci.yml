@@ -13,9 +13,6 @@ jobs:
   api:
     name: API (lint, build, test, coverage)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/api
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,35 +22,32 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: packages/api/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install dependencies
+      - name: Install dependencies (workspace root)
         run: npm ci
 
       - name: Generate Prisma client
-        run: npx prisma generate
+        run: npm run prisma:generate --workspace=@petrelay/api
 
       - name: Lint
-        run: npm run lint:ci
+        run: npm run lint:ci --workspace=@petrelay/api
 
       - name: Build
-        run: npm run build
+        run: npm run build --workspace=@petrelay/api
 
       - name: Unit tests
-        run: npm test
+        run: npm test --workspace=@petrelay/api
 
       - name: E2E tests
-        run: npm run test:e2e
+        run: npm run test:e2e --workspace=@petrelay/api
 
       - name: Coverage (enforces minimum thresholds)
-        run: npm run test:cov
+        run: npm run test:cov --workspace=@petrelay/api
 
   web:
     name: Web (lint, build)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/web
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,13 +57,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: packages/web/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install dependencies
+      - name: Install dependencies (workspace root)
         run: npm ci
 
       - name: Lint
-        run: npm run lint
+        run: npm run lint --workspace=@petrelay/web
 
       - name: Build
-        run: npm run build
+        run: npm run build --workspace=@petrelay/web
